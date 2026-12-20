@@ -1,0 +1,109 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Shaadi Seating Solver - API Gateway + Step Functions + Lambda + DynamoDB
+
+Globals:
+  Function:
+    Runtime: nodejs24.x
+    Timeout: 25
+    MemorySize: 512
+
+Resources:
+  ShaadiHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: ['*']
+        AllowHeaders: ['Content-Type']
+        AllowMethods: [POST, OPTIONS]
+
+  ShaadiPlansTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: planId
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: planId
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+
+  SolverLambda:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../
+      Handler: backend/lambdas/replanHandler.handler
+
+  WorkflowLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/vendedlogs/states/${AWS::StackName}-ShaadiReplanWorkflow
+      RetentionInDays: 7
+
+  ShaadiReplanWorkflow:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Type: EXPRESS
+      DefinitionUri: statemachine.asl.json
+      DefinitionSubstitutions:
+        SolverLambdaArn: !GetAtt SolverLambda.Arn
+      Logging:
+        Level: ALL
+        IncludeExecutionData: true
+        Destinations:
+          - CloudWatchLogsLogGroup:
+              LogGroupArn: !GetAtt WorkflowLogGroup.Arn
+      Policies:
+        - LambdaInvokePolicy:
+            FunctionName: !Ref SolverLambda
+        - Statement:
+            - Effect: Allow
+              Action:
+                - logs:CreateLogDelivery
+                - logs:GetLogDelivery
+                - logs:UpdateLogDelivery
+                - logs:DeleteLogDelivery
+                - logs:ListLogDeliveries
+                - logs:PutResourcePolicy
+                - logs:DescribeResourcePolicies
+                - logs:DescribeLogGroups
+              Resource: '*'
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../
+      Handler: backend/lambdas/apiHandler.handler
+      Timeout: 29
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref ShaadiPlansTable
+          STATE_MACHINE_ARN: !Ref ShaadiReplanWorkflow
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ShaadiPlansTable
+        - Statement:
+            - Effect: Allow
+              Action: states:StartSyncExecution
+              Resource: !Ref ShaadiReplanWorkflow
+      Events:
+        ReplanApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiHttpApi
+            Path: /replan
+            Method: POST
+
+Outputs:
+  HttpApiUrl:
+    Description: Base URL for VITE_API_URL
+    Value: !Sub 'https://${ShaadiHttpApi}.execute-api.${AWS::Region}.amazonaws.com'
+  StateMachineArn:
+    Description: Express Step Functions workflow ARN
+    Value: !Ref ShaadiReplanWorkflow
+  TableName:
+    Value: !Ref ShaadiPlansTable

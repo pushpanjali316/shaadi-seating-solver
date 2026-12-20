@@ -1,0 +1,45 @@
+{
+  "Comment": "Shaadi Seating Solver — AWS Step Functions Express Workflow",
+  "StartAt": "ValidateHallAndRules",
+  "States": {
+    "ValidateHallAndRules": {
+      "Type": "Task",
+      "Resource": "${SolverLambdaArn}",
+      "Parameters": {
+        "stepAction": "validate",
+        "payload.$": "$"
+      },
+      "ResultPath": "$.validated",
+      "Next": "IsPrecheckFeasible"
+    },
+    "IsPrecheckFeasible": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.validated.precheck.feasiblePrecheck",
+          "BooleanEquals": false,
+          "Next": "BuildConflictReport"
+        }
+      ],
+      "Default": "ComputeTradeOffPlans"
+    },
+    "BuildConflictReport": {
+      "Type": "Task",
+      "Resource": "${SolverLambdaArn}",
+      "Parameters": {
+        "stepAction": "conflictReport",
+        "payload.$": "$"
+      },
+      "End": true
+    },
+    "ComputeTradeOffPlans": {
+      "Type": "Task",
+      "Resource": "${SolverLambdaArn}",
+      "Parameters": {
+        "stepAction": "solve",
+        "payload.$": "$"
+      },
+      "End": true
+    }
+  }
+}
